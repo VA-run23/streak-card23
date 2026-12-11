@@ -17,7 +17,7 @@ function validateUsername(username) {
   return /^[A-Za-z0-9._-]{1,40}$/.test(username);
 }
 
-const KNOWN_PLATFORMS = new Set(['github', 'leetcode', 'gfg', 'geeksforgeeks', 'codechef', 'codeforces', 'hackerrank']);
+const KNOWN_PLATFORMS = new Set(['github', 'leetcode', 'gfg', 'geeksforgeeks', 'chess', 'chesscom', 'codechef', 'codeforces', 'hackerrank']);
 
 export default async function handler(req, res) {
   const { platforms, name = '', greeting = '', color = '#FF8C42' } = req.query;
@@ -76,6 +76,8 @@ export default async function handler(req, res) {
     geeksforgeeks: 'GFG',
     github: 'GitHub',
     leetcode: 'LeetCode',
+    chess: 'Chess.com',
+    chesscom: 'Chess.com',
     codechef: 'CodeChef',
     codeforces: 'Codeforces',
     hackerrank: 'HackerRank'

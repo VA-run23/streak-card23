@@ -6,6 +6,7 @@ const platforms = [
   { value: 'gfg', label: 'GeeksforGeeks', icon: '🔥', hasApi: true, enabled: true },
   { value: 'github', label: 'GitHub', icon: '💻', hasApi: true, enabled: true },
   { value: 'leetcode', label: 'LeetCode', icon: '💡', hasApi: true, enabled: true },
+  { value: 'chess', label: 'Chess.com', icon: '♟️', hasApi: true, enabled: true },
   { value: 'codechef', label: 'CodeChef', icon: '👨‍🍳', hasApi: false, enabled: false },
   { value: 'codeforces', label: 'Codeforces', icon: '🏆', hasApi: false, enabled: false },
   { value: 'hackerrank', label: 'HackerRank', icon: '🎯', hasApi: false, enabled: false }
@@ -106,6 +107,8 @@ function App() {
       geeksforgeeks: `https://auth.geeksforgeeks.org/user/${encodeURIComponent(username)}`,
       github: `https://github.com/${encodeURIComponent(username)}`,
       leetcode: `https://leetcode.com/${encodeURIComponent(username)}`,
+      chess: `https://www.chess.com/member/${encodeURIComponent(username)}`,
+      chesscom: `https://www.chess.com/member/${encodeURIComponent(username)}`,
       codechef: `https://www.codechef.com/users/${encodeURIComponent(username)}`,
       codeforces: `https://codeforces.com/profile/${encodeURIComponent(username)}`,
       hackerrank: `https://www.hackerrank.com/${encodeURIComponent(username)}`

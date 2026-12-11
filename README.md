@@ -32,8 +32,9 @@ Currently working APIs with real-time data fetching:
 | **GitHub** | ✅ Live | [streak-stats.demolab.com](https://streak-stats.demolab.com) (third-party) | Current contribution streak |
 | **LeetCode** | ✅ Live | [leetcode.com/graphql](https://leetcode.com/graphql) (official) | Submission calendar & streak - **max 365 days** due to API calendar limitation |
 | **GeeksforGeeks** | ✅ Live | [gfgstatscard.vercel.app](https://gfgstatscard.vercel.app) (third-party) | **Longest streak** (not current) for problem-solving |
+| **Chess.com** | 🔧 Requires Setup | External scraper service | Requires separate scraper microservice - see [Chess.com Setup](#chesscom-setup) below |
 
-**Note:** Streak definitions differ per platform. GitHub tracks current contribution streaks, LeetCode tracks submission streaks with a yesterday grace period (max 365 days), and **GeeksforGeeks tracks longest streak** (all-time best, not current active streak).
+**Note:** Streak definitions differ per platform. GitHub tracks current contribution streaks, LeetCode tracks submission streaks with a yesterday grace period (max 365 days), GeeksforGeeks tracks longest streak (all-time best), and **Chess.com tracks current active streak from the last 12 months only** (historical longest streaks are not calculated due to requiring 40+ API calls per user).
 
 Coming soon:
 | Platform | Status | Notes |
@@ -41,6 +42,70 @@ Coming soon:
 | CodeChef | 🔜 Planned | API available |
 | Codeforces | 🔜 Planned | API available |
 | HackerRank | 🔜 Planned | API available |
+
+## Chess.com Setup
+
+Chess.com requires a separate scraper service because their profile pages are JavaScript-rendered and need a headless browser to extract streak data.
+
+### Option 1: Deploy Your Own Scraper (Recommended)
+
+Create a simple scraper microservice:
+
+**Example scraper (Node.js + Puppeteer):**
+```javascript
+// index.js
+import express from 'express';
+import puppeteer from 'puppeteer';
+
+const app = express();
+
+app.get('/streak/:username', async (req, res) => {
+  const { username } = req.params;
+  
+  try {
+    const browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    
+    await page.goto(`https://www.chess.com/member/${username}`, {
+      waitUntil: 'networkidle2',
+      timeout: 20000
+    });
+    
+    // Wait for streak element to load
+    await page.waitForSelector('[class*="streak"]', { timeout: 10000 });
+    
+    // Extract streak number
+    const streak = await page.evaluate(() => {
+      const streakText = document.body.innerText;
+      const match = streakText.match(/(\d{1,4})\s*Day\s*Streak/i);
+      return match ? parseInt(match[1]) : 0;
+    });
+    
+    await browser.close();
+    
+    res.json({ username, streak });
+  } catch (error) {
+    res.status(500).json({ error: error.message, streak: 0 });
+  }
+});
+
+app.listen(3000);
+```
+
+**Deploy to Vercel/Railway/Render** and set the `CHESS_SCRAPER_URL` environment variable in your streak-card23 deployment.
+
+### Option 2: Use Without Chess.com
+
+Simply don't add Chess.com platforms - the app works fine with GitHub, LeetCode, and GFG.
+
+### Environment Variable
+
+Set in your Vercel deployment:
+```
+CHESS_SCRAPER_URL=https://your-chess-scraper.vercel.app
+```
+
+If not set, Chess.com will show as "unavailable".
 
 ## Quick Deploy to Vercel (5 Minutes)
 

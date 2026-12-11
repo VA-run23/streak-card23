@@ -2,15 +2,18 @@ import axios from 'axios';
 
 // In-memory cache: { key: { data, timestamp } }
 const cache = new Map();
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes (default)
+const CHESS_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours for Chess.com
 
 function getCacheKey(platform, username) {
   return `${platform}:${username}`;
 }
 
-function getFromCache(key) {
+function getFromCache(key, platform = null) {
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+  const ttl = platform === 'chess' ? CHESS_CACHE_TTL : CACHE_TTL;
+  
+  if (cached && Date.now() - cached.timestamp < ttl) {
     return cached.data;
   }
   cache.delete(key);
@@ -162,6 +165,44 @@ async function getGFGStreak(username) {
   }
 }
 
+async function getChessComStreak(username) {
+  const cacheKey = getCacheKey('chess', username);
+  const cached = getFromCache(cacheKey, 'chess'); // Use 6-hour cache
+  if (cached !== null) return cached;
+
+  try {
+    // Call external Chess.com scraper service
+    // Deploy your own scraper service and set the CHESS_SCRAPER_URL env variable
+    // Example: https://github.com/yourusername/chess-streak-scraper
+    const scraperUrl = process.env.CHESS_SCRAPER_URL || 'https://chess-streak-scraper.vercel.app';
+    
+    console.log(`Calling Chess.com scraper for ${username}...`);
+    const response = await axios.get(
+      `${scraperUrl}/streak/${encodeURIComponent(username)}`,
+      { 
+        timeout: 30000, // 30 seconds for scraper to load page
+        headers: {
+          'User-Agent': 'StreakCard23/1.0'
+        }
+      }
+    );
+
+    if (response.data && typeof response.data.streak === 'number') {
+      const streak = response.data.streak;
+      console.log(`Chess.com streak for ${username}: ${streak} days`);
+      setCache(cacheKey, streak);
+      return streak;
+    }
+
+    console.log('Invalid response from Chess.com scraper');
+    return null;
+  } catch (error) {
+    console.error('Chess.com scraper error:', error.message);
+    // Return null instead of 0 so card shows "unavailable"
+    return null;
+  }
+}
+
 export async function fetchStreakForPlatform(platform, username) {
   const results = await Promise.allSettled([
     (async () => {
@@ -173,6 +214,9 @@ export async function fetchStreakForPlatform(platform, username) {
         case 'gfg':
         case 'geeksforgeeks':
           return await getGFGStreak(username);
+        case 'chess':
+        case 'chesscom':
+          return await getChessComStreak(username);
         default:
           return null;
       }
@@ -192,6 +236,8 @@ export function getPlatformUrl(platform, username) {
     geeksforgeeks: `https://auth.geeksforgeeks.org/user/${encodeURIComponent(username)}`,
     github: `https://github.com/${encodeURIComponent(username)}`,
     leetcode: `https://leetcode.com/${encodeURIComponent(username)}`,
+    chess: `https://www.chess.com/member/${encodeURIComponent(username)}`,
+    chesscom: `https://www.chess.com/member/${encodeURIComponent(username)}`,
     codechef: `https://www.codechef.com/users/${encodeURIComponent(username)}`,
     codeforces: `https://codeforces.com/profile/${encodeURIComponent(username)}`,
     hackerrank: `https://www.hackerrank.com/${encodeURIComponent(username)}`
