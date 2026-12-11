@@ -1,243 +1,88 @@
-import axios from 'axios';
-import * as cheerio from 'cheerio';
+import { fetchStreakForPlatform, getPlatformUrl } from './fetch-utils.js';
 
-// Fetch functions from fetch-streak.js
-async function getGitHubStreak(username) {
-  try {
-    const response = await axios.get(`https://streak-stats.demolab.com/?user=${username}&type=json`);
-    return response.data?.currentStreak?.length || 0;
-  } catch (error) {
-    console.error('GitHub fetch error:', error.message);
-    return 0;
-  }
+function xmlEscape(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-async function getLeetCodePOTDStreak(username) {
-  try {
-    // Query LeetCode's GraphQL API directly
-    const query = `
-      query getUserProfile($username: String!) {
-        matchedUser(username: $username) {
-          submissionCalendar
-        }
-      }
-    `;
-
-    const response = await axios.post('https://leetcode.com/graphql', {
-      query: query,
-      variables: { username: username }
-    }, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Referer': 'https://leetcode.com'
-      },
-      timeout: 10000
-    });
-
-    if (response.data.errors) {
-      console.error('LeetCode GraphQL errors:', response.data.errors);
-      return 0;
-    }
-
-    const submissionCalendar = response.data?.data?.matchedUser?.submissionCalendar;
-
-    if (!submissionCalendar) {
-      console.log('No submission calendar data found for user:', username);
-      return 0;
-    }
-
-    // Parse the submission calendar JSON string
-    const calendar = JSON.parse(submissionCalendar);
-
-    if (!calendar || Object.keys(calendar).length === 0) {
-      console.log('Empty calendar for user:', username);
-      return 0;
-    }
-
-    // Get all submission timestamps and sort them
-    const timestamps = Object.keys(calendar)
-      .map(ts => parseInt(ts))
-      .filter(ts => calendar[ts] > 0)
-      .sort((a, b) => b - a);
-
-    if (timestamps.length === 0) {
-      console.log('No submissions found for user:', username);
-      return 0;
-    }
-
-    // Helper function to get day start timestamp (midnight UTC)
-    const getDayStart = (timestamp) => {
-      const date = new Date(timestamp * 1000);
-      return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 1000);
-    };
-
-    // Get unique days
-    const uniqueDays = [...new Set(timestamps.map(ts => getDayStart(ts)))].sort((a, b) => b - a);
-
-    // Get today's start timestamp
-    const now = new Date();
-    const todayStart = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000);
-    const oneDaySeconds = 86400;
-
-    // Check if streak is active (today or yesterday)
-    let streakCount = 0;
-    let expectedDay = todayStart;
-
-    // If no submission today, check yesterday (grace period)
-    if (uniqueDays[0] < todayStart) {
-      expectedDay = todayStart - oneDaySeconds;
-      if (uniqueDays[0] < expectedDay) {
-        // Streak is broken
-        return 0;
-      }
-    }
-
-    // Count consecutive days
-    for (const day of uniqueDays) {
-      if (day === expectedDay) {
-        streakCount++;
-        expectedDay -= oneDaySeconds;
-      } else if (day < expectedDay) {
-        // Gap found, streak ends
-        break;
-      }
-    }
-
-    return streakCount;
-  } catch (error) {
-    console.error('LeetCode fetch error:', error.message);
-    if (error.response) {
-      console.error('Response status:', error.response.status);
-      console.error('Response data:', JSON.stringify(error.response.data));
-    }
-    return 0;
-  }
+function validateColor(color) {
+  return /^#[0-9a-fA-F]{6}$/.test(color);
 }
 
-
-async function getGFGStreak(username) {
-  try {
-    const response = await axios.get(`https://gfgstatscard.vercel.app/${username}`);
-    
-    const streakPattern = /<text id="total-streak-text">(\d+)/;
-    const match = response.data.match(streakPattern);
-    
-    if (match && match[1]) {
-      return parseInt(match[1]);
-    }
-    
-    return 0;
-  } catch (error) {
-    console.error('GFG fetch error:', error.message);
-    return 0;
-  }
+function validateUsername(username) {
+  return /^[A-Za-z0-9._-]{1,40}$/.test(username);
 }
 
-async function getChessStreak(username) {
-  try {
-    // Call external Chess.com scraper service
-    // Replace with your deployed service URL after deployment
-    const scraperServiceUrl = process.env.CHESS_SCRAPER_URL || 'http://localhost:3001';
-    
-    console.log(`Calling Chess scraper service for ${username}...`);
-    const response = await axios.get(
-      `${scraperServiceUrl}/streak/${username}`,
-      { 
-        timeout: 35000, // Long timeout for cold starts + page load + 6s wait
-        headers: {
-          'User-Agent': 'StreakCard23/1.0'
-        }
-      }
-    );
-
-    if (response.data && response.data.streak) {
-      console.log(`✓ Chess.com streak: ${response.data.streak} days`);
-      return response.data.streak;
-    }
-
-    return 0;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      console.log(`Chess.com user ${username} not found or no streak`);
-    } else {
-      console.error('Chess scraper service error:', error.message);
-    }
-    return 0;
-  }
-}
-
-async function fetchStreakForPlatform(platform, username) {
-  switch(platform) {
-    case 'github':
-      return await getGitHubStreak(username);
-    case 'leetcode':
-      return await getLeetCodePOTDStreak(username);
-    case 'gfg':
-    case 'geeksforgeeks':
-      return await getGFGStreak(username);
-    case 'chess':
-      return await getChessStreak(username);
-    default:
-      return 0;
-  }
-}
-
-// Get platform URL
-function getPlatformUrl(platform, username) {
-  const urls = {
-    gfg: `https://auth.geeksforgeeks.org/user/${username}`,
-    weather: `#`,
-    github: `https://github.com/${username}`,
-    leetcode: `https://leetcode.com/${username}`,
-    unstop: `https://unstop.com/u/${username}`,
-    microsoft: `https://rewards.microsoft.com/`,
-    chess: `https://www.chess.com/member/${username}`,
-    puzzles: `https://www.chess.com/member/${username}`,
-    codechef: `https://www.codechef.com/users/${username}`,
-    codeforces: `https://codeforces.com/profile/${username}`,
-    hackerrank: `https://www.hackerrank.com/${username}`,
-    geeksforgeeks: `https://auth.geeksforgeeks.org/user/${username}`
-  };
-  return urls[platform] || '#';
-}
+const KNOWN_PLATFORMS = new Set(['github', 'leetcode', 'gfg', 'geeksforgeeks', 'codechef', 'codeforces', 'hackerrank']);
 
 export default async function handler(req, res) {
   const { platforms, name = '', greeting = '', color = '#FF8C42' } = req.query;
-  
+
   if (!platforms) {
     return res.status(400).json({ error: 'Platforms parameter required' });
   }
 
-  const platformList = JSON.parse(decodeURIComponent(platforms));
-  
+  // Validate color
+  if (!validateColor(color)) {
+    return res.status(400).json({ error: 'Invalid color format. Use #RRGGBB' });
+  }
+
+  // Validate and truncate name and greeting
+  const safeName = xmlEscape(String(name).slice(0, 40));
+  const safeGreeting = xmlEscape(String(greeting).slice(0, 80));
+
+  let platformList;
+  try {
+    platformList = JSON.parse(decodeURIComponent(platforms));
+  } catch (error) {
+    return res.status(400).json({ error: 'Invalid platforms parameter' });
+  }
+
+  if (!Array.isArray(platformList) || platformList.length === 0 || platformList.length > 8) {
+    return res.status(400).json({ error: 'Platforms must be an array of 1-8 items' });
+  }
+
+  // Validate each platform
+  for (const platform of platformList) {
+    if (!platform.platform || !platform.username) {
+      return res.status(400).json({ error: 'Each platform must have platform and username' });
+    }
+    if (!KNOWN_PLATFORMS.has(platform.platform)) {
+      return res.status(400).json({ error: `Unknown platform: ${platform.platform}` });
+    }
+    if (!validateUsername(platform.username)) {
+      return res.status(400).json({ error: `Invalid username: ${platform.username}` });
+    }
+  }
+
   // Fetch live streak data for all platforms
-  const streakPromises = platformList.map(async (platform) => {
-    const username = platform.username || 'user';
-    const streak = await fetchStreakForPlatform(platform.platform, username);
-    return { ...platform, streak };
-  });
-  
-  const platformsWithStreaks = await Promise.all(streakPromises);
-  
+  const streakResults = await Promise.allSettled(
+    platformList.map(async (platform) => {
+      const streak = await fetchStreakForPlatform(platform.platform, platform.username);
+      return { ...platform, streak };
+    })
+  );
+
+  const platformsWithStreaks = streakResults
+    .filter(result => result.status === 'fulfilled')
+    .map(result => result.value);
+
   const platformNames = {
     gfg: 'GFG',
-    weather: 'Weather',
+    geeksforgeeks: 'GFG',
     github: 'GitHub',
     leetcode: 'LeetCode',
-    unstop: 'Unstop',
-    microsoft: 'Microsoft',
-    chess: 'Chess.com',
-    puzzles: 'Puzzles',
     codechef: 'CodeChef',
     codeforces: 'Codeforces',
-    hackerrank: 'HackerRank',
-    geeksforgeeks: 'GFG'
+    hackerrank: 'HackerRank'
   };
 
-  // Check if header should be shown
-  const showHeader = name.trim() !== '' || greeting.trim() !== '';
+  const showHeader = safeName.trim() !== '' || safeGreeting.trim() !== '';
 
-  // Generate lighter and darker shades from the base color
   const hexToRgb = (hex) => {
     const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     return result ? {
@@ -266,7 +111,6 @@ export default async function handler(req, res) {
     Math.max(0, baseRgb.b - 30)
   );
 
-  // Dynamic width based on number of platforms
   const tabsPerRow = Math.min(4, platformsWithStreaks.length);
   const cardWidth = Math.max(300, 20 + (tabsPerRow * 140));
   const headerHeight = showHeader ? 100 : 0;
@@ -281,24 +125,30 @@ export default async function handler(req, res) {
     const col = index % tabsPerRow;
     const x = 20 + (col * 140);
     const y = headerHeight + 10 + (row * tabHeight);
-    const streak = platform.streak || 0;
+    const streak = platform.streak;
     const username = platform.username || 'user';
     const url = getPlatformUrl(platform.platform, username);
     const platformName = platformNames[platform.platform] || platform.platform.toUpperCase();
-    
-    // Check if it's LeetCode platform to show /365 limitation
-    const isLeetCode = platform.platform === 'leetcode';
-    const streakText = isLeetCode ? `${streak}/365 days 🔥` : `${streak} days 🔥`;
+
+    // Display "unavailable" if streak is null
+    let streakText;
+    if (streak === null) {
+      streakText = 'unavailable';
+    } else if (platform.platform === 'leetcode') {
+      streakText = `${streak}/365 🔥`;
+    } else {
+      streakText = `${streak} days 🔥`;
+    }
 
     tabsHtml += `
-      <a href="${url}" target="_blank" rel="noopener noreferrer">
+      <a href="${xmlEscape(url)}" target="_blank" rel="noopener noreferrer">
         <g class="tab">
-          <rect x="${x}" y="${y}" width="130" height="45" fill="${color}" rx="8" opacity="0.95"/>
+          <rect x="${x}" y="${y}" width="130" height="45" fill="${xmlEscape(color)}" rx="8" opacity="0.95"/>
           <text x="${x + 10}" y="${y + 20}" fill="white" font-size="13" font-weight="600">
-            ${platformName}
+            ${xmlEscape(platformName)}
           </text>
-          <text x="${x + 10}" y="${y + 36}" fill="white" font-size="18" font-weight="700">
-            ${streakText}
+          <text x="${x + 10}" y="${y + 36}" fill="white" font-size="${streak === null ? '12' : '18'}" font-weight="700">
+            ${xmlEscape(streakText)}
           </text>
         </g>
       </a>
@@ -308,17 +158,17 @@ export default async function handler(req, res) {
   const headerSvg = showHeader ? `
     <rect width="${cardWidth}" height="${headerHeight}" fill="url(#bgGrad)" rx="12"/>
     <rect y="12" width="${cardWidth}" height="${headerHeight - 12}" fill="url(#bgGrad)"/>
-    ${name.trim() !== '' ? `<text x="30" y="38" fill="white" font-size="32" font-weight="bold">${name}</text>` : ''}
-    ${greeting.trim() !== '' ? `<text x="30" y="${name.trim() !== '' ? '65' : '50'}" fill="white" font-size="15" opacity="0.95">${greeting}</text>` : ''}
+    ${safeName.trim() !== '' ? `<text x="30" y="38" fill="white" font-size="32" font-weight="bold">${safeName}</text>` : ''}
+    ${safeGreeting.trim() !== '' ? `<text x="30" y="${safeName.trim() !== '' ? '65' : '50'}" fill="white" font-size="15" opacity="0.95">${safeGreeting}</text>` : ''}
   ` : '';
 
   const svg = `
     <svg width="${cardWidth}" height="${cardHeight}" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" style="stop-color:${lighterColor};stop-opacity:1" />
-          <stop offset="50%" style="stop-color:${color};stop-opacity:1" />
-          <stop offset="100%" style="stop-color:${darkerColor};stop-opacity:1" />
+          <stop offset="0%" style="stop-color:${xmlEscape(lighterColor)};stop-opacity:1" />
+          <stop offset="50%" style="stop-color:${xmlEscape(color)};stop-opacity:1" />
+          <stop offset="100%" style="stop-color:${xmlEscape(darkerColor)};stop-opacity:1" />
         </linearGradient>
         <style>
           .tab { transition: opacity 0.3s; cursor: pointer; }
@@ -328,15 +178,15 @@ export default async function handler(req, res) {
       </defs>
       
       <rect width="${cardWidth}" height="${cardHeight}" fill="#FFF5EB" rx="12"/>
-      <rect width="${cardWidth}" height="${cardHeight}" fill="none" stroke="${lighterColor}" stroke-width="3" rx="12"/>
+      <rect width="${cardWidth}" height="${cardHeight}" fill="none" stroke="${xmlEscape(lighterColor)}" stroke-width="3" rx="12"/>
       
       ${headerSvg}
       
       ${tabsHtml}
     </svg>
   `;
-  
+
   res.setHeader('Content-Type', 'image/svg+xml');
-  res.setHeader('Cache-Control', 'public, max-age=1800');
+  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=86400');
   res.send(svg);
 }

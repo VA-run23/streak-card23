@@ -6,59 +6,62 @@ const platforms = [
   { value: 'gfg', label: 'GeeksforGeeks', icon: '🔥', hasApi: true, enabled: true },
   { value: 'github', label: 'GitHub', icon: '💻', hasApi: true, enabled: true },
   { value: 'leetcode', label: 'LeetCode', icon: '💡', hasApi: true, enabled: true },
-  { value: 'chess', label: 'Chess.com', icon: '♟️', hasApi: true, enabled: true },
-  { value: 'unstop', label: 'Unstop', icon: '🚀', hasApi: false, enabled: false },
   { value: 'codechef', label: 'CodeChef', icon: '👨‍🍳', hasApi: false, enabled: false },
   { value: 'codeforces', label: 'Codeforces', icon: '🏆', hasApi: false, enabled: false },
   { value: 'hackerrank', label: 'HackerRank', icon: '🎯', hasApi: false, enabled: false }
 ];
 
 function App() {
-  const [name, setName] = useState('VA-run23 | NeuroBytes23');
-  const [greeting, setGreeting] = useState('greets you with Namaste 🙏');
+  const [name, setName] = useState('');
+  const [greeting, setGreeting] = useState('');
   const [selectedPlatforms, setSelectedPlatforms] = useState([]);
   const [currentPlatform, setCurrentPlatform] = useState('github');
   const [currentUsername, setCurrentUsername] = useState('');
   const [fetching, setFetching] = useState(false);
-  const [cardColor, setCardColor] = useState('#FF8C42'); // Default orange
+  const [cardColor, setCardColor] = useState('#FF8C42');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const addPlatform = async () => {
-    if (!currentUsername.trim()) {
-      alert('Please enter a username');
+    setErrorMessage('');
+    setSuccessMessage('');
+
+    const trimmedUsername = currentUsername.trim();
+
+    if (!trimmedUsername) {
+      setErrorMessage('Please enter a username');
       return;
     }
 
     if (selectedPlatforms.find(p => p.platform === currentPlatform)) {
-      alert('Platform already added');
+      setErrorMessage('Platform already added');
       return;
     }
 
     setFetching(true);
-    
+
     try {
-      // Fetch streak automatically for all platforms
-      const apiUrl = `/api/fetch-streak/${currentPlatform}/${currentUsername}`;
+      const apiUrl = `/api/fetch-streak/${encodeURIComponent(currentPlatform)}/${encodeURIComponent(trimmedUsername)}`;
       const response = await axios.get(apiUrl);
-      
+
       const newPlatform = {
         platform: currentPlatform,
-        username: currentUsername,
+        username: trimmedUsername,
         streak: response.data.streak,
         source: response.data.source
       };
 
       setSelectedPlatforms([...selectedPlatforms, newPlatform]);
       setCurrentUsername('');
-      
-      // Show message based on source
-      if (response.data.source === 'api' || response.data.source === 'scrape') {
-        alert(`✓ Fetched real streak: ${response.data.streak} days`);
+
+      if (response.data.available) {
+        setSuccessMessage(`✓ Fetched streak: ${response.data.streak} days`);
       } else {
-        alert(`✓ Added ${currentUsername} with estimated streak: ${response.data.streak} days\n\nNote: This platform doesn't have a public API. Visitors can verify by clicking the platform.`);
+        setSuccessMessage(`✓ Added ${trimmedUsername} (streak data unavailable)`);
       }
     } catch (error) {
       console.error('Fetch error:', error);
-      alert('Failed to add platform. Please try again.');
+      setErrorMessage('Failed to add platform. Please try again.');
     } finally {
       setFetching(false);
     }
@@ -99,17 +102,13 @@ function App() {
 
   const getPlatformUrl = (platform, username) => {
     const urls = {
-      gfg: `https://auth.geeksforgeeks.org/user/${username}`,
-      weather: `#`,
-      github: `https://github.com/${username}`,
-      leetcode: `https://leetcode.com/${username}`,
-      unstop: `https://unstop.com/u/${username}`,
-      microsoft: `https://rewards.microsoft.com/`,
-      chess: `https://www.chess.com/member/${username}`,
-      puzzles: `https://www.chess.com/member/${username}`,
-      codechef: `https://www.codechef.com/users/${username}`,
-      codeforces: `https://codeforces.com/profile/${username}`,
-      hackerrank: `https://www.hackerrank.com/${username}`
+      gfg: `https://auth.geeksforgeeks.org/user/${encodeURIComponent(username)}`,
+      geeksforgeeks: `https://auth.geeksforgeeks.org/user/${encodeURIComponent(username)}`,
+      github: `https://github.com/${encodeURIComponent(username)}`,
+      leetcode: `https://leetcode.com/${encodeURIComponent(username)}`,
+      codechef: `https://www.codechef.com/users/${encodeURIComponent(username)}`,
+      codeforces: `https://codeforces.com/profile/${encodeURIComponent(username)}`,
+      hackerrank: `https://www.hackerrank.com/${encodeURIComponent(username)}`
     };
     return urls[platform] || '#';
   };
@@ -147,7 +146,8 @@ function App() {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Enter your name"
+                placeholder="Your Name"
+                maxLength={40}
               />
             </div>
             <div className="form-col">
@@ -156,7 +156,8 @@ function App() {
                 type="text"
                 value={greeting}
                 onChange={(e) => setGreeting(e.target.value)}
-                placeholder="e.g., greets you with Namaste 🙏"
+                placeholder="greets you with Namaste 🙏"
+                maxLength={80}
               />
             </div>
           </div>
@@ -217,7 +218,7 @@ function App() {
                   type="text"
                   value={currentUsername}
                   onChange={(e) => setCurrentUsername(e.target.value)}
-                  placeholder="Your username"
+                  placeholder="username"
                   onKeyDown={(e) => e.key === 'Enter' && addPlatform()}
                 />
               </div>
@@ -229,6 +230,16 @@ function App() {
             >
               {fetching ? '⏳ Adding...' : '➕ Add Platform (Auto-fetch streak)'}
             </button>
+            {errorMessage && (
+              <div style={{ color: '#E74C3C', marginTop: '10px', fontSize: '14px' }}>
+                {errorMessage}
+              </div>
+            )}
+            {successMessage && (
+              <div style={{ color: '#16A085', marginTop: '10px', fontSize: '14px' }}>
+                {successMessage}
+              </div>
+            )}
           </div>
         </div>
 
@@ -309,7 +320,8 @@ function App() {
                 className="copy-btn"
                 onClick={() => {
                   navigator.clipboard.writeText(getEmbedCode());
-                  alert('✓ Markdown code copied to clipboard!');
+                  setSuccessMessage('✓ Markdown code copied!');
+                  setTimeout(() => setSuccessMessage(''), 3000);
                 }}
               >
                 📋 Copy Markdown Code
@@ -326,7 +338,8 @@ function App() {
                 className="copy-btn"
                 onClick={() => {
                   navigator.clipboard.writeText(getHtmlEmbedCode());
-                  alert('✓ HTML code copied to clipboard!');
+                  setSuccessMessage('✓ HTML code copied!');
+                  setTimeout(() => setSuccessMessage(''), 3000);
                 }}
               >
                 📋 Copy HTML Code

@@ -1,197 +1,48 @@
 import express from 'express';
 import cors from 'cors';
-import axios from 'axios';
+import { fetchStreakForPlatform, getPlatformUrl } from '../api/fetch-utils.js';
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-async function getGitHubStreak(username) {
-  try {
-    const response = await axios.get(`https://streak-stats.demolab.com/?user=${username}&type=json`);
-    return response.data?.currentStreak?.length || 0;
-  } catch (error) {
-    console.error('GitHub fetch error:', error.message);
-    return 0;
-  }
+function xmlEscape(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-async function getLeetCodePOTDStreak(username) {
-  try {
-    const response = await axios.get(`https://alfa-leetcode-api.onrender.com/${username}/calendar`);
-    const submissionCalendar = response.data?.submissionCalendar;
-    
-    if (!submissionCalendar) return 0;
-    
-    const timestamps = Object.keys(submissionCalendar).map(ts => parseInt(ts)).sort((a, b) => b - a);
-    if (timestamps.length === 0) return 0;
-    
-    const oneDaySeconds = 86400;
-    const todayStart = Math.floor(Date.now() / 1000 / oneDaySeconds) * oneDaySeconds;
-    
-    const uniqueDays = new Set();
-    timestamps.forEach(ts => {
-      const dayStart = Math.floor(ts / oneDaySeconds) * oneDaySeconds;
-      uniqueDays.add(dayStart);
-    });
-    
-    const sortedDays = Array.from(uniqueDays).sort((a, b) => b - a);
-    
-    let streakCount = 0;
-    let expectedDay = todayStart;
-    
-    for (let i = 0; i < sortedDays.length; i++) {
-      const currentDay = sortedDays[i];
-      
-      if (currentDay === expectedDay) {
-        streakCount++;
-        expectedDay -= oneDaySeconds;
-      } else if (currentDay === expectedDay + oneDaySeconds && streakCount === 0) {
-        streakCount++;
-        expectedDay = currentDay - oneDaySeconds;
-      } else {
-        break;
-      }
-    }
-    
-    return streakCount;
-  } catch (error) {
-    console.error('LeetCode POTD fetch error:', error.message);
-    return 0;
-  }
+function validateColor(color) {
+  return /^#[0-9a-fA-F]{6}$/.test(color);
 }
 
-async function getLeetCodeSubmissionStreak(username) {
-  try {
-    const response = await axios.get(`https://alfa-leetcode-api.onrender.com/${username}/calendar`);
-    const submissionCalendar = response.data?.submissionCalendar;
-    
-    if (!submissionCalendar) return 0;
-    
-    const timestamps = Object.keys(submissionCalendar).map(ts => parseInt(ts)).sort((a, b) => b - a);
-    if (timestamps.length === 0) return 0;
-    
-    const oneDaySeconds = 86400;
-    const todayStart = Math.floor(Date.now() / 1000 / oneDaySeconds) * oneDaySeconds;
-    
-    const uniqueDays = new Set();
-    timestamps.forEach(ts => {
-      const dayStart = Math.floor(ts / oneDaySeconds) * oneDaySeconds;
-      uniqueDays.add(dayStart);
-    });
-    
-    const sortedDays = Array.from(uniqueDays).sort((a, b) => b - a);
-    
-    let streakCount = 0;
-    let expectedDay = todayStart;
-    
-    for (let i = 0; i < sortedDays.length; i++) {
-      const currentDay = sortedDays[i];
-      
-      if (currentDay === expectedDay) {
-        streakCount++;
-        expectedDay -= oneDaySeconds;
-      } else if (currentDay === expectedDay + oneDaySeconds && streakCount === 0) {
-        streakCount++;
-        expectedDay = currentDay - oneDaySeconds;
-      } else {
-        break;
-      }
-    }
-    
-    return streakCount;
-  } catch (error) {
-    console.error('LeetCode submission fetch error:', error.message);
-    return 0;
-  }
+function validateUsername(username) {
+  return /^[A-Za-z0-9._-]{1,40}$/.test(username);
 }
 
-async function getGFGStreak(username) {
-  try {
-    const response = await axios.get(`https://gfgstatscard.vercel.app/${username}`);
-    
-    const streakPattern = /<text id="total-streak-text">(\d+)/;
-    const match = response.data.match(streakPattern);
-    
-    if (match && match[1]) {
-      return parseInt(match[1]);
-    }
-    
-    return 0;
-  } catch (error) {
-    console.error('GFG fetch error:', error.message);
-    return 0;
-  }
-}
-
-async function getUnstopStreak(username) {
-  console.log('⚠️ UNSTOP API REQUIRED: Please check your browser Network tab when visiting https://unstop.com/u/' + username);
-  console.log('Look for API calls containing streak data and provide the exact API URL');
-  return 0;
-}
-
-function getPlatformUrl(platform, username) {
-  const urlMap = {
-    gfg: `https://auth.geeksforgeeks.org/user/${username}`,
-    geeksforgeeks: `https://auth.geeksforgeeks.org/user/${username}`,
-    weather: `#`,
-    github: `https://github.com/${username}`,
-    'leetcode-potd': `https://leetcode.com/${username}`,
-    'leetcode-submissions': `https://leetcode.com/${username}`,
-    leetcode: `https://leetcode.com/${username}`,
-    unstop: `https://unstop.com/u/${username}`,
-    microsoft: `https://rewards.microsoft.com/`,
-    puzzles: `https://www.chess.com/member/${username}`,
-    codechef: `https://www.codechef.com/users/${username}`,
-    codeforces: `https://codeforces.com/profile/${username}`,
-    hackerrank: `https://www.hackerrank.com/${username}`
-  };
-  return urlMap[platform] || '#';
-}
+const KNOWN_PLATFORMS = new Set(['github', 'leetcode', 'gfg', 'geeksforgeeks', 'codechef', 'codeforces', 'hackerrank']);
 
 app.get('/api/fetch-streak/:platform/:username', async (req, res) => {
+  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=86400');
+
   const { platform, username } = req.params;
-  
+
+  if (!platform || !username) {
+    return res.status(400).json({ error: 'Platform and username required' });
+  }
+
   try {
-    let streakCount = 0;
-    let dataSource = 'api';
-    
-    switch(platform) {
-      case 'github':
-        streakCount = await getGitHubStreak(username);
-        dataSource = 'api';
-        break;
-      case 'leetcode-potd':
-        streakCount = await getLeetCodePOTDStreak(username);
-        dataSource = 'api';
-        break;
-      case 'leetcode-submissions':
-        streakCount = await getLeetCodeSubmissionStreak(username);
-        dataSource = 'api';
-        break;
-      case 'leetcode':
-        streakCount = await getLeetCodePOTDStreak(username);
-        dataSource = 'api';
-        break;
-      case 'gfg':
-      case 'geeksforgeeks':
-        streakCount = await getGFGStreak(username);
-        dataSource = 'api';
-        break;
-      case 'unstop':
-        streakCount = await getUnstopStreak(username);
-        dataSource = 'manual';
-        break;
-      default:
-        streakCount = 0;
-        dataSource = 'manual';
-    }
-    
-    res.json({ 
-      platform, 
-      username, 
-      streak: streakCount,
-      source: dataSource,
+    const streakCount = await fetchStreakForPlatform(platform, username);
+
+    res.json({
+      platform,
+      username,
+      streak: streakCount === null ? 0 : streakCount,
+      available: streakCount !== null,
+      source: streakCount !== null ? 'api' : 'unavailable',
       url: getPlatformUrl(platform, username)
     });
   } catch (error) {
@@ -200,35 +51,66 @@ app.get('/api/fetch-streak/:platform/:username', async (req, res) => {
   }
 });
 
-app.get('/api/streak-card', (req, res) => {
+app.get('/api/streak-card', async (req, res) => {
   const { platforms, name = '', greeting = '', color = '#FF8C42' } = req.query;
-  
+
   if (!platforms) {
     return res.status(400).json({ error: 'Platforms parameter required' });
   }
 
-  const platformList = JSON.parse(decodeURIComponent(platforms));
-  
+  if (!validateColor(color)) {
+    return res.status(400).json({ error: 'Invalid color format. Use #RRGGBB' });
+  }
+
+  const safeName = xmlEscape(String(name).slice(0, 40));
+  const safeGreeting = xmlEscape(String(greeting).slice(0, 80));
+
+  let platformList;
+  try {
+    platformList = JSON.parse(decodeURIComponent(platforms));
+  } catch (error) {
+    return res.status(400).json({ error: 'Invalid platforms parameter' });
+  }
+
+  if (!Array.isArray(platformList) || platformList.length === 0 || platformList.length > 8) {
+    return res.status(400).json({ error: 'Platforms must be an array of 1-8 items' });
+  }
+
+  for (const platform of platformList) {
+    if (!platform.platform || !platform.username) {
+      return res.status(400).json({ error: 'Each platform must have platform and username' });
+    }
+    if (!KNOWN_PLATFORMS.has(platform.platform)) {
+      return res.status(400).json({ error: `Unknown platform: ${platform.platform}` });
+    }
+    if (!validateUsername(platform.username)) {
+      return res.status(400).json({ error: `Invalid username: ${platform.username}` });
+    }
+  }
+
+  const streakResults = await Promise.allSettled(
+    platformList.map(async (platform) => {
+      const streak = await fetchStreakForPlatform(platform.platform, platform.username);
+      return { ...platform, streak };
+    })
+  );
+
+  const platformsWithStreaks = streakResults
+    .filter(result => result.status === 'fulfilled')
+    .map(result => result.value);
+
   const platformNameMap = {
     gfg: 'GFG',
     geeksforgeeks: 'GFG',
-    weather: 'Weather',
     github: 'GitHub',
-    'leetcode-potd': 'LeetCode POTD',
-    'leetcode-submissions': 'LeetCode',
     leetcode: 'LeetCode',
-    unstop: 'Unstop',
-    microsoft: 'Microsoft',
-    puzzles: 'Puzzles',
     codechef: 'CodeChef',
     codeforces: 'Codeforces',
     hackerrank: 'HackerRank'
   };
 
-  // Check if header should be shown
-  const showHeader = name.trim() !== '' || greeting.trim() !== '';
+  const showHeader = safeName.trim() !== '' || safeGreeting.trim() !== '';
 
-  // Generate lighter and darker shades from the base color
   const hexToRgb = (hex) => {
     const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     return result ? {
@@ -257,35 +139,43 @@ app.get('/api/streak-card', (req, res) => {
     Math.max(0, baseRgb.b - 30)
   );
 
-  // Dynamic width based on number of platforms
-  const tabsPerRow = Math.min(4, platformList.length);
+  const tabsPerRow = Math.min(4, platformsWithStreaks.length);
   const cardWidth = Math.max(300, 20 + (tabsPerRow * 140));
   const headerHeight = showHeader ? 100 : 0;
   const tabHeight = 55;
-  const rowCount = Math.ceil(platformList.length / tabsPerRow);
+  const rowCount = Math.ceil(platformsWithStreaks.length / tabsPerRow);
   const tabsHeight = rowCount * tabHeight + 20;
   const cardHeight = headerHeight + tabsHeight;
 
   let tabsHtml = '';
-  platformList.forEach((platform, index) => {
+  platformsWithStreaks.forEach((platform, index) => {
     const rowIndex = Math.floor(index / tabsPerRow);
     const colIndex = index % tabsPerRow;
     const xPos = 20 + (colIndex * 140);
     const yPos = headerHeight + 10 + (rowIndex * tabHeight);
-    const streakValue = platform.streak || 0;
+    const streak = platform.streak;
     const usernameValue = platform.username || 'user';
     const platformUrl = getPlatformUrl(platform.platform, usernameValue);
     const platformName = platformNameMap[platform.platform] || platform.platform.toUpperCase();
 
+    let streakText;
+    if (streak === null) {
+      streakText = 'unavailable';
+    } else if (platform.platform === 'leetcode') {
+      streakText = `${streak}/365 🔥`;
+    } else {
+      streakText = `${streak} days 🔥`;
+    }
+
     tabsHtml += `
-      <a href="${platformUrl}" target="_blank" rel="noopener noreferrer">
+      <a href="${xmlEscape(platformUrl)}" target="_blank" rel="noopener noreferrer">
         <g class="tab">
-          <rect x="${xPos}" y="${yPos}" width="130" height="45" fill="${color}" rx="8" opacity="0.95"/>
+          <rect x="${xPos}" y="${yPos}" width="130" height="45" fill="${xmlEscape(color)}" rx="8" opacity="0.95"/>
           <text x="${xPos + 10}" y="${yPos + 20}" fill="white" font-size="13" font-weight="600">
-            ${platformName}
+            ${xmlEscape(platformName)}
           </text>
-          <text x="${xPos + 10}" y="${yPos + 36}" fill="white" font-size="18" font-weight="700">
-            ${streakValue} days 🔥
+          <text x="${xPos + 10}" y="${yPos + 36}" fill="white" font-size="${streak === null ? '12' : '18'}" font-weight="700">
+            ${xmlEscape(streakText)}
           </text>
         </g>
       </a>
@@ -295,17 +185,17 @@ app.get('/api/streak-card', (req, res) => {
   const headerSvg = showHeader ? `
     <rect width="${cardWidth}" height="${headerHeight}" fill="url(#bgGrad)" rx="12"/>
     <rect y="12" width="${cardWidth}" height="${headerHeight - 12}" fill="url(#bgGrad)"/>
-    ${name.trim() !== '' ? `<text x="30" y="38" fill="white" font-size="32" font-weight="bold">${name}</text>` : ''}
-    ${greeting.trim() !== '' ? `<text x="30" y="${name.trim() !== '' ? '65' : '50'}" fill="white" font-size="15" opacity="0.95">${greeting}</text>` : ''}
+    ${safeName.trim() !== '' ? `<text x="30" y="38" fill="white" font-size="32" font-weight="bold">${safeName}</text>` : ''}
+    ${safeGreeting.trim() !== '' ? `<text x="30" y="${safeName.trim() !== '' ? '65' : '50'}" fill="white" font-size="15" opacity="0.95">${safeGreeting}</text>` : ''}
   ` : '';
 
   const svgContent = `
     <svg width="${cardWidth}" height="${cardHeight}" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" style="stop-color:${lighterColor};stop-opacity:1" />
-          <stop offset="50%" style="stop-color:${color};stop-opacity:1" />
-          <stop offset="100%" style="stop-color:${darkerColor};stop-opacity:1" />
+          <stop offset="0%" style="stop-color:${xmlEscape(lighterColor)};stop-opacity:1" />
+          <stop offset="50%" style="stop-color:${xmlEscape(color)};stop-opacity:1" />
+          <stop offset="100%" style="stop-color:${xmlEscape(darkerColor)};stop-opacity:1" />
         </linearGradient>
         <style>
           .tab { transition: opacity 0.3s; cursor: pointer; }
@@ -315,16 +205,16 @@ app.get('/api/streak-card', (req, res) => {
       </defs>
       
       <rect width="${cardWidth}" height="${cardHeight}" fill="#FFF5EB" rx="12"/>
-      <rect width="${cardWidth}" height="${cardHeight}" fill="none" stroke="${lighterColor}" stroke-width="3" rx="12"/>
+      <rect width="${cardWidth}" height="${cardHeight}" fill="none" stroke="${xmlEscape(lighterColor)}" stroke-width="3" rx="12"/>
       
       ${headerSvg}
       
       ${tabsHtml}
     </svg>
   `;
-  
+
   res.setHeader('Content-Type', 'image/svg+xml');
-  res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600');
+  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=86400');
   res.send(svgContent);
 });
 
